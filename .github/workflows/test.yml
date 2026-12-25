@@ -1,0 +1,21 @@
+name: Testler
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tarayıcı sürücüsü
+        run: npm install --no-save --no-package-lock playwright-core@1.66.1
+      - name: Açılış testi
+        run: node test/acilis.test.mjs
