@@ -1,0 +1,10 @@
+node_modules/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+# yerel notlar ve yayın paketi
+DURUM.md
+yayin/README.md
+yayin/sayfa-metni.md
+yayin/*.zip

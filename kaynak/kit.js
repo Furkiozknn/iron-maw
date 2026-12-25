@@ -1,0 +1,32 @@
+import * as THREE from 'three';
+import { TAU, clamp } from './core.js';
+
+// Small geometry kit: flat-shaded plates, pipes and rivets merged into one buffer with vertex colours.
+// aux: 0 painted, > 0 glows, -1 bare metal
+const cache = new Map(); export const lin = c => { if (Array.isArray(c)) return c; let v = cache.get(c); if (!v) { const k = new THREE.Color(c); cache.set(c, v = [k.r, k.g, k.b]); } return v; };
+const e = new THREE.Euler(), q = new THREE.Quaternion(), ps = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1), M = new THREE.Matrix4(), v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3();
+
+export class Kit {
+  constructor() { this.p = []; this.n = []; this.c = []; this.x = []; this.base = new THREE.Matrix4(); this.shade = 0; }
+  at(x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0) { this.base.compose(ps.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz, 'YXZ')), sc.set(1, 1, 1)); return this; }
+  mat(o) { M.compose(ps.set(o.x || 0, o.y || 0, o.z || 0), q.setFromEuler(e.set(o.rx || 0, o.ry || 0, o.rz || 0, 'YXZ')), sc.set(o.mx ? -1 : 1, 1, 1)); return M.premultiply(this.base); }
+  tri(A, B, C, col, aux) { ab.subVectors(B, A); ac.subVectors(C, A); ab.cross(ac); const l = ab.length(); if (l < 1e-9) return; ab.divideScalar(l); for (const P of [A, B, C]) { this.p.push(P.x, P.y, P.z); this.n.push(ab.x, ab.y, ab.z); this.c.push(col[0], col[1], col[2]); this.x.push(aux); } }
+  poly(pts, faces, o) { const m = this.mat(o), col = lin(o.c === undefined ? 0x888888 : o.c), aux = o.aux || 0, w = pts.map(P => new THREE.Vector3(P[0], P[1], P[2]).applyMatrix4(m)), cx = new THREE.Vector3(); for (const P of w) cx.add(P); cx.divideScalar(w.length); for (const f of faces) for (let i = 1; i + 1 < f.length; i++) { a.copy(w[f[0]]); b.copy(w[f[i]]); c.copy(w[f[i + 1]]); ab.subVectors(b, a); ac.subVectors(c, a); ab.cross(ac); if (o.hull !== false && ab.dot(v.copy(a).add(b).add(c).divideScalar(3).sub(cx)) < 0) this.tri(a, c, b, col, aux); else this.tri(a, b, c, col, aux); } return this; }
+  // Chamfered box. tx, tz scale the top; ox, oz shift it; ch is the bevel.
+  box(w, h, d, o = {}) {
+    const ch = Math.min(o.ch === undefined ? .05 : o.ch, w * .45, h * .45, d * .45), tx = o.tx === undefined ? 1 : o.tx, tz = o.tz === undefined ? 1 : o.tz, ox = o.ox || 0, oz = o.oz || 0, pts = [], id = {}; const X = w / 2, Y = h / 2, Z = d / 2;
+    const T = (x, y, z) => { const k = (y + Y) / h; return [x * (1 + (tx - 1) * k) + ox * k, y, z * (1 + (tz - 1) * k) + oz * k]; };
+    if (ch < .004) { for (const y of [-Y, Y]) for (const [x, z] of [[-X, -Z], [X, -Z], [X, Z], [-X, Z]]) pts.push(T(x, y, z)); return this.poly(pts, [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], o); }
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) { const k = sx + ',' + sy + ',' + sz; id[k] = pts.length; pts.push(T(sx * X, sy * (Y - ch), sz * (Z - ch)), T(sx * (X - ch), sy * Y, sz * (Z - ch)), T(sx * (X - ch), sy * (Y - ch), sz * Z)); }
+    const g = (x, y, z, i) => id[x + ',' + y + ',' + z] + i, f = []; for (const s of [-1, 1]) { f.push([g(s, -1, -1, 0), g(s, 1, -1, 0), g(s, 1, 1, 0), g(s, -1, 1, 0)], [g(-1, s, -1, 1), g(1, s, -1, 1), g(1, s, 1, 1), g(-1, s, 1, 1)], [g(-1, -1, s, 2), g(1, -1, s, 2), g(1, 1, s, 2), g(-1, 1, s, 2)]); for (const t of [-1, 1]) f.push([g(s, t, -1, 0), g(s, t, 1, 0), g(s, t, 1, 1), g(s, t, -1, 1)], [g(s, -1, t, 0), g(s, 1, t, 0), g(s, 1, t, 2), g(s, -1, t, 2)], [g(-1, s, t, 1), g(1, s, t, 1), g(1, s, t, 2), g(-1, s, t, 2)]); }
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) f.push([g(x, y, z, 0), g(x, y, z, 1), g(x, y, z, 2)]); return this.poly(pts, f, o);
+  }
+  // Cylinder or cone along Y (or X / Z with axis). r2 is the top radius.
+  cyl(r, h, o = {}) { const n = o.n || 10, r2 = o.r2 === undefined ? r : o.r2, pts = [], f = [], ax = o.axis || 'y', cap1 = [], cap2 = []; for (let i = 0; i < n; i++) { const t = (i + .5) / n * TAU, x = Math.cos(t), z = Math.sin(t), P = (R, y) => (ax === 'y' ? [x * R, y, z * R] : ax === 'x' ? [y, x * R, z * R] : [x * R, z * R, y]); pts.push(P(r, -h / 2), P(r2, h / 2)); const j = (i + 1) % n; f.push([i * 2, j * 2, j * 2 + 1, i * 2 + 1]); cap1.push(i * 2); cap2.push(i * 2 + 1); } if (!o.open) f.push(cap1, cap2); return this.poly(pts, f, o); }
+  // Ring lying in the XY plane, thick along Z.
+  ring(R, r, t, o = {}) { const n = o.n || 16, pts = [], f = []; for (let i = 0; i < n; i++) { const k = i / n * TAU, x = Math.cos(k), y = Math.sin(k), j = (i + 1) % n, A = i * 4, B = j * 4; pts.push([x * R, y * R, -t / 2], [x * R, y * R, t / 2], [x * r, y * r, -t / 2], [x * r, y * r, t / 2]); f.push([A, B, B + 1, A + 1], [A + 2, A + 3, B + 3, B + 2], [A + 1, B + 1, B + 3, A + 3], [A, A + 2, B + 2, B]); } return this.poly(pts, f, { ...o, hull: false }); }
+  rod(x1, y1, z1, x2, y2, z2, r, o = {}) { const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1, l = Math.hypot(dx, dy, dz); return o.sq ? this.box(r * 2, r * 2, l, { ch: 0, ...o, x: (x1 + x2) / 2, y: (y1 + y2) / 2, z: (z1 + z2) / 2, ry: Math.atan2(dx, dz), rx: -Math.asin(clamp(dy / l, -1, 1)) }) : this.cyl(r, l, { n: 6, ...o, axis: 'z', x: (x1 + x2) / 2, y: (y1 + y2) / 2, z: (z1 + z2) / 2, ry: Math.atan2(dx, dz), rx: -Math.asin(clamp(dy / l, -1, 1)) }); }
+  spike(r, h, o = {}) { return this.cyl(r, h, { n: 4, r2: r * .08, ...o }); }
+  rivets(list, r = .035, col = 0xb9ad98) { const cc = lin(col); for (const [x, y, z] of list) { const m = this.mat({ x, y, z }); const o = [[r, 0, 0], [-r, 0, 0], [0, r, 0], [0, -r, 0], [0, 0, r], [0, 0, -r]].map(P => new THREE.Vector3(...P).applyMatrix4(m)); for (const [i, j, k] of [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]]) this.tri(o[i], o[j], o[k], cc, -1); } return this; }
+  build(bake) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); g.setAttribute('aux', new THREE.Float32BufferAttribute(this.x, 1)); if (bake) { const n = this.p.length / 3, B = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const r = bake(this.p[i * 3], this.p[i * 3 + 1], this.p[i * 3 + 2]); B[i * 3] = r[0]; B[i * 3 + 1] = r[1]; B[i * 3 + 2] = r[2]; } g.setAttribute('bake', new THREE.BufferAttribute(B, 3)); } g.computeBoundingSphere(); return g; }
+}
